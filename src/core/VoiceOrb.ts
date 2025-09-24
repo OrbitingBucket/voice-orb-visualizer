@@ -32,6 +32,12 @@ export class VoiceOrb {
   private lastAudioTime: number = 0;
   private fadeMultiplier: number = 1;
   private previousVolumeLevel: number = 0;
+
+  // Debug logging state
+  private debugLog: boolean = true;
+  private logCounter: number = 0;
+  private previousMovementState: string = 'none';
+  private previousEffectiveVolume: number = 0;
   
   // Default options (with proper callback handling)
   private static readonly DEFAULT_OPTIONS = {
@@ -55,12 +61,12 @@ export class VoiceOrb {
     fftSize: 512,
     smoothingTimeConstant: 0.8,
     autoCalibration: true,
-    baselineNoise: 0.02,
-    sensitivity: 0.05,
-    loudThreshold: 0.4,
-    veryLoudThreshold: 0.7,
-    adaptiveGain: 1.0,
-    volumeLerpFactor: 0.12,
+    baselineNoise: 0.015, // Lower baseline for more sensitivity
+    sensitivity: 0.025, // Much lower threshold - more sensitive
+    loudThreshold: 0.25, // Lower loud threshold
+    veryLoudThreshold: 0.5, // Lower very loud threshold
+    adaptiveGain: 1.5, // Higher gain for more responsiveness
+    volumeLerpFactor: 0.15, // Slightly faster response
     
     // Motion & Shape
     pointCount: 24,
@@ -321,12 +327,12 @@ export class VoiceOrb {
     this.targetVolume = rawVolume * fadeFactor;
     this.smoothedVolume += (this.targetVolume - this.smoothedVolume) * this.options.volumeLerpFactor;
     
-    // Enhanced fade multiplier system
+    // Smoother fade multiplier system
     const currentVolumeLevel = this.smoothedVolume;
     if (currentVolumeLevel < this.previousVolumeLevel) {
-      this.fadeMultiplier *= 0.96; // Gradual fade out
+      this.fadeMultiplier *= 0.985; // Much more gradual fade out
     } else {
-      this.fadeMultiplier += (1 - this.fadeMultiplier) * 0.15;
+      this.fadeMultiplier += (1 - this.fadeMultiplier) * 0.08; // Slower fade in
     }
     this.fadeMultiplier = clamp(this.fadeMultiplier, 0, 1);
     this.previousVolumeLevel = currentVolumeLevel;
@@ -343,7 +349,29 @@ export class VoiceOrb {
     // Check if we have active effects
     const effectiveVolume = this.smoothedVolume * this.fadeMultiplier;
     const hasActiveEffects = effectiveVolume >= thresholds.sensitivity || this.forceSystem.getActiveCount() > 0;
-    
+
+    // Debug logging (every 10 frames to avoid spam)
+    if (this.debugLog && this.logCounter % 10 === 0) {
+      const volumeChange = Math.abs(effectiveVolume - this.previousEffectiveVolume) > 0.01;
+      if (volumeChange || effectiveVolume > 0.01) {
+        console.log(`🎵 Frame ${this.logCounter}:`, {
+          raw: rawVolume.toFixed(3),
+          effective: effectiveVolume.toFixed(3),
+          smoothed: this.smoothedVolume.toFixed(3),
+          fade: this.fadeMultiplier.toFixed(3),
+          hasEffects: hasActiveEffects,
+          forces: this.forceSystem.getActiveCount(),
+          thresholds: {
+            sens: thresholds.sensitivity.toFixed(3),
+            loud: thresholds.loudThreshold.toFixed(3),
+            veryLoud: thresholds.veryLoudThreshold.toFixed(3)
+          }
+        });
+      }
+      this.previousEffectiveVolume = effectiveVolume;
+    }
+    this.logCounter++;
+
     // Draw the orb
     this.drawOrb(effectiveVolume, thresholds, hasActiveEffects);
     
@@ -366,30 +394,23 @@ export class VoiceOrb {
     // Set fill style
     this.ctx.fillStyle = this.options.color;
     this.ctx.globalAlpha = this.options.opacity;
-    
+
     if (!hasActiveEffects) {
       // Smoothly return to center when inactive
       this.targetX = this.orbX;
       this.targetY = this.orbY;
       this.currentX += (this.targetX - this.currentX) * 0.05;
       this.currentY += (this.targetY - this.currentY) * 0.05;
-      
-      // Perfect circle when below threshold and no effects
-      this.ctx.beginPath();
-      this.ctx.arc(this.currentX, this.currentY, this.options.radius, 0, Math.PI * 2);
-      this.ctx.fill();
-      
     } else {
       // Calculate movement based on volume level
       this.updateOrbMovement(effectiveVolume, thresholds);
-      
-      // Generate organic blob shape
-      const blobPoints = this.generateBlobPoints(effectiveVolume, thresholds);
-      
-      // Draw smooth blob
-      this.drawBlob(blobPoints);
     }
-    
+
+    // Always use blob rendering for smooth transitions
+    // The blob algorithm naturally converges to a circle when effectiveVolume is low
+    const blobPoints = this.generateBlobPoints(effectiveVolume, thresholds);
+    this.drawBlob(blobPoints);
+
     // Reset alpha
     this.ctx.globalAlpha = 1;
   }
@@ -400,18 +421,21 @@ export class VoiceOrb {
   private updateOrbMovement(effectiveVolume: number, thresholds: CalibrationData): void {
     let moveAmount = 0;
     let moveSpeed = 1;
-    
+    let currentState = '';
+
     if (effectiveVolume > thresholds.veryLoudThreshold) {
       // Very loud: dramatic movement
+      currentState = 'very_loud';
       const agitation = (effectiveVolume - thresholds.veryLoudThreshold) * 2;
       moveAmount = agitation * 30;
       moveSpeed = 2 + agitation * 6;
-      this.targetX = this.orbX + Math.sin(this.time * moveSpeed) * moveAmount + 
+      this.targetX = this.orbX + Math.sin(this.time * moveSpeed) * moveAmount +
                    Math.sin(this.time * moveSpeed * 1.3) * moveAmount * 0.5;
-      this.targetY = this.orbY + Math.cos(this.time * moveSpeed * 0.8) * moveAmount + 
+      this.targetY = this.orbY + Math.cos(this.time * moveSpeed * 0.8) * moveAmount +
                    Math.cos(this.time * moveSpeed * 1.2) * moveAmount * 0.4;
     } else if (effectiveVolume > thresholds.loudThreshold) {
       // Loud: moderate movement
+      currentState = 'loud';
       const agitation = (effectiveVolume - thresholds.loudThreshold) * 3;
       moveAmount = agitation * 20;
       moveSpeed = 1.5 + agitation * 3;
@@ -419,11 +443,26 @@ export class VoiceOrb {
       this.targetY = this.orbY + Math.cos(this.time * moveSpeed * 0.75) * moveAmount;
     } else {
       // Active: gentle movement
+      currentState = 'gentle';
       const adjustedVolume = Math.max(0, effectiveVolume - thresholds.sensitivity);
       moveAmount = adjustedVolume * 12;
       moveSpeed = 1.2 + adjustedVolume * 2;
       this.targetX = this.orbX + Math.sin(this.time * moveSpeed) * moveAmount;
       this.targetY = this.orbY + Math.cos(this.time * moveSpeed * 0.9) * moveAmount;
+    }
+
+    // Log state changes
+    if (this.debugLog && currentState !== this.previousMovementState) {
+      console.log(`🔄 STATE CHANGE: ${this.previousMovementState} → ${currentState}`, {
+        volume: effectiveVolume.toFixed(3),
+        moveAmount: moveAmount.toFixed(1),
+        moveSpeed: moveSpeed.toFixed(2),
+        thresholds: {
+          loud: thresholds.loudThreshold.toFixed(3),
+          veryLoud: thresholds.veryLoudThreshold.toFixed(3)
+        }
+      });
+      this.previousMovementState = currentState;
     }
     
     // Clamp movement to max offset

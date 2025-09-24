@@ -7,6 +7,8 @@ export class ForceSystem {
   private forces: InternalForce[] = [];
   private sensitivity: number;
   private fadeMultiplier: number;
+  private debugLog: boolean = true;
+  private logCounter: number = 0;
 
   constructor(sensitivity: number = 0.05) {
     this.sensitivity = sensitivity;
@@ -17,8 +19,11 @@ export class ForceSystem {
    * Update force system based on audio volume
    */
   update(smoothedVolume: number, dynamicSensitivityThreshold: number): void {
+    const initialForceCount = this.forces.length;
+
     // Remove expired forces
     this.forces = this.forces.filter(force => force.life > 0);
+    const removedForces = initialForceCount - this.forces.length;
 
     // Only create forces if above dynamic sensitivity threshold
     if (smoothedVolume > dynamicSensitivityThreshold) {
@@ -35,14 +40,26 @@ export class ForceSystem {
           maxDistance: 20 + (smoothedVolume - dynamicSensitivityThreshold) * 60
         };
         this.forces.push(newForce);
+
+        // Log force creation (every 30 frames to avoid spam)
+        if (this.debugLog && this.logCounter % 30 === 0) {
+          console.log(`⚡ FORCE CREATED: count=${this.forces.length}, strength=${newForce.strength.toFixed(1)}, volume=${smoothedVolume.toFixed(3)}`);
+        }
       }
     }
 
-    // Update existing forces with enhanced fading
+    // Log significant force changes
+    if (this.debugLog && (removedForces > 2 || this.forces.length === 0)) {
+      console.log(`🗑️ FORCES: removed=${removedForces}, remaining=${this.forces.length}, volume=${smoothedVolume.toFixed(3)}`);
+    }
+
+    this.logCounter++;
+
+    // Update existing forces with smooth fading
     this.forces.forEach(force => {
-      const baseDecay = smoothedVolume < dynamicSensitivityThreshold ? 2.5 : 1;
-      const fadeDecay = (1 - this.fadeMultiplier) * 2;
-      force.life -= force.decay * (baseDecay + fadeDecay);
+      // Remove abrupt baseDecay - use consistent decay rate
+      const fadeDecay = (1 - this.fadeMultiplier) * 1.5; // Reduced for smoother transitions
+      force.life -= force.decay * (1 + fadeDecay);
       force.distance += force.speed;
       force.distance = Math.min(force.distance, force.maxDistance);
       force.angle += 0.005; // Slight rotation

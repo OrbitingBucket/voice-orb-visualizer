@@ -143,15 +143,15 @@ export class AudioPipeline {
       
       this.baselineNoise = Math.max(0.01, median);
       
-      // Set adaptive thresholds based on environment
-      this.dynamicSensitivityThreshold = this.baselineNoise + 0.03;
-      this.dynamicLoudThreshold = this.baselineNoise + 0.15;
-      this.dynamicVeryLoudThreshold = this.baselineNoise + 0.35;
+      // Set adaptive thresholds based on environment (more sensitive)
+      this.dynamicSensitivityThreshold = this.baselineNoise + 0.015; // Reduced from 0.03
+      this.dynamicLoudThreshold = this.baselineNoise + 0.08; // Reduced from 0.15
+      this.dynamicVeryLoudThreshold = this.baselineNoise + 0.2; // Reduced from 0.35
       
-      // Calculate adaptive gain to normalize volume range
+      // Calculate adaptive gain to normalize volume range (more sensitive)
       const noiseRange = p90 - this.baselineNoise;
-      this.adaptiveGain = noiseRange > 0.05 ? 0.8 / noiseRange : 2.0;
-      this.adaptiveGain = Math.max(0.5, Math.min(this.adaptiveGain, 4.0));
+      this.adaptiveGain = noiseRange > 0.05 ? 1.2 / noiseRange : 2.5; // Higher gain values
+      this.adaptiveGain = Math.max(1.0, Math.min(this.adaptiveGain, 6.0)); // Higher range
       
       this.isCalibrating = false;
       
